@@ -154,6 +154,7 @@ textarea{width:100%;min-height:220px;padding:12px;border-radius:10px;border:1px 
 <div id="toasts" aria-live="polite"></div><canvas id="fx" aria-hidden="true"></canvas>
 <script>
 {
+const NOME_PADRAO='Letícia';
 const $=s=>document.querySelector(s), view=$('#view');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad=n=>String(n).padStart(2,'0');
@@ -163,36 +164,50 @@ const diff=(a,b)=>Math.round((new Date(b+'T12:00:00')-new Date(a+'T12:00:00'))/8
 const br=iso=>iso.slice(8,10)+'/'+iso.slice(5,7);
 let D=null, Q={}, TODAY=todayISO();
 let S={done:{},real:{},ans:{},cards:{}};
-const DOCS={progress:['done','real'],answers:['ans'],cards:['cards']};
+const DOCS={progress:['done','real','nome'],answers:['ans'],cards:['cards']};
 const retry=new Set(); let flip=false, sess=null, qFilter={k:'',st:'todas'};
 
-/* ---------- armazenamento: conta (db) + cópia local ---------- */
-let refs=null, dirty=new Set(), timer=null, busy=false, mode='local';
+/* ---------- armazenamento: conta (db) + cópia local, com mesclagem ---------- */
+let refs=null, dirty=new Set(), timer=null, busy=false, mode='local', tries=0;
 const LS='rota-tcego-v1';
-function lsLoad(){try{const v=JSON.parse(localStorage.getItem(LS)||'null');if(v)S={...S,...v}}catch(e){}}
+function storageOK(){try{localStorage.setItem('_rt','1');const ok=localStorage.getItem('_rt')==='1';localStorage.removeItem('_rt');return ok}catch(e){return false}}
+const LOCAL_OK=storageOK();
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist().catch(()=>{})}catch(e){}
+function lsLoad(){try{const v=JSON.parse(localStorage.getItem(LS)||'null');if(v)S=merge(S,v)}catch(e){}}
 function lsSave(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
-function pill(t){$('#save').textContent=t}
-function touch(...docs){docs.forEach(d=>dirty.add(d));lsSave();if(mode!=='db'){pill('Salvo só neste navegador');return}
- pill('Salvando…');clearTimeout(timer);timer=setTimeout(flush,1200)}
-async function flush(){if(busy){timer=setTimeout(flush,800);return}busy=true;
- try{for(const d of [...dirty]){dirty.delete(d);const body={};DOCS[d].forEach(f=>body[f]=S[f]);body.u=Date.now();
+function merge(a,b){const o={done:{...(a.done||{})},real:{...(a.real||{})},ans:{...(a.ans||{})},cards:{...(a.cards||{})},nome:b.nome!==undefined?b.nome:a.nome};
+ for(const[k,v] of Object.entries(b.done||{}))o.done[k]=Math.max(o.done[k]||0,v||1);
+ for(const[k,v] of Object.entries(b.real||{})){const x=o.real[k]||['',''];o.real[k]=[Math.max(+x[0]||0,+v[0]||0)||'',Math.max(+x[1]||0,+v[1]||0)||'']}
+ for(const[k,v] of Object.entries(b.ans||{}))if(!o.ans[k]||(v.t||0)>(o.ans[k].t||0))o.ans[k]=v;
+ for(const[k,v] of Object.entries(b.cards||{})){const x=o.cards[k];if(!x||(v.rv||0)>(x.rv||0)||((v.rv||0)===(x.rv||0)&&(v.lr||'')>(x.lr||'')))o.cards[k]=v}
+ if(o.nome===undefined)delete o.nome;return o}
+function pill(t,warn){const e=$('#save');e.textContent=t;e.style.color=warn?'var(--ptext)':'';e.style.fontWeight=warn?'700':''}
+function localMsg(){return LOCAL_OK?'Salvo neste navegador':'Este navegador não está guardando o progresso: veja Backup em Progresso'}
+function touch(...docs){docs.forEach(d=>dirty.add(d));lsSave();if(mode!=='db'){pill(localMsg(),!LOCAL_OK);return}
+ pill('Salvando…');clearTimeout(timer);timer=setTimeout(flush,400)}
+async function flush(){clearTimeout(timer);if(busy){timer=setTimeout(flush,500);return}if(!dirty.size||mode!=='db')return;busy=true;
+ try{for(const d of [...dirty]){dirty.delete(d);const body={};DOCS[d].forEach(f=>{if(S[f]!==undefined)body[f]=S[f]});body.u=Date.now();
    try{await refs[d].set(body)}catch(e){if(e&&e.code==='unavailable'){await new Promise(r=>setTimeout(r,800+Math.random()*800));await refs[d].set(body)}else throw e}}
   pill('Salvo na sua conta')}
- catch(e){mode='local';pill('Não foi possível salvar na conta · salvo neste navegador')}
+ catch(e){mode='local';pill('Não salvou na conta agora · '+localMsg().toLowerCase(),!LOCAL_OK);setTimeout(initStore,20000)}
  busy=false}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){lsSave();flush()}});
+window.addEventListener('pagehide',()=>{lsSave();flush()});
 async function initStore(){
- if(!window.claude||!window.claude.use){pill('Salvo só neste navegador');return}
+ if(!window.claude||!window.claude.use){pill(localMsg(),!LOCAL_OK);return}
  try{const [user,db]=await Promise.all([claude.use('user'),claude.use('db')]);
-  if(!user||!db){pill('Salvo só neste navegador');return}
-  const id=await user.id(); if(!id){pill('Salvo só neste navegador');return}
+  if(!user||!db){pill(localMsg(),!LOCAL_OK);return}
+  const id=await user.id(); if(!id){pill(localMsg(),!LOCAL_OK);return}
   refs={};for(const d in DOCS)refs[d]=db.doc(`data/users/${id}/${d}`);
-  const to=new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),10000));
+  pill('Conectando à sua conta…');
+  const to=new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),12000));
   const snaps=await Promise.race([Promise.all(Object.keys(DOCS).map(d=>refs[d].get())),to]);
-  mode='db';let empty=true;
-  Object.keys(DOCS).forEach((d,i)=>{const s=snaps[i];if(s.exists){empty=false;const v=s.data();DOCS[d].forEach(f=>{if(v[f])S[f]=JSON.parse(JSON.stringify(v[f]))})}});
-  if(empty&&(Object.keys(S.done).length||Object.keys(S.ans).length))touch('progress','answers','cards');else pill('Salvo na sua conta');
-  lsSave();render()}
- catch(e){mode='local';pill(e&&e.message==='timeout'?'Conta fora do ar · salvo neste navegador':'Salvo só neste navegador')}}
+  const R={};Object.keys(DOCS).forEach((d,i)=>{const s=snaps[i];if(s.exists){const v=s.data();DOCS[d].forEach(f=>{if(v[f]!==undefined)R[f]=JSON.parse(JSON.stringify(v[f]))})}});
+  const before=JSON.stringify(S),M=merge(R,S);S={done:{},real:{},ans:{},cards:{},...M};mode='db';
+  const need=Object.keys(DOCS).filter(d=>DOCS[d].some(f=>JSON.stringify(S[f]??null)!==JSON.stringify(R[f]??null)));
+  if(need.length)touch(...need);else pill('Salvo na sua conta');
+  lsSave();if(JSON.stringify(S)!==before||need.length)render()}
+ catch(e){mode='local';pill((e&&e.message==='timeout'?'Conta não respondeu · ':'')+localMsg(),!LOCAL_OK);if(++tries<4)setTimeout(initStore,15000*tries)}}
 
 /* ---------- dados auxiliares ---------- */
 const mat=k=>D.materias.find(m=>m.k===k);
@@ -321,7 +336,7 @@ function vHoje(){const d=curDay();
  const st=dayStat(d),dd=diff(TODAY,D.prova),sk=streak(),x=xp(),L=level(x),ans=Object.values(S.ans),acc=ans.length?Math.round(100*ans.filter(a=>a.ok).length/ans.length):0;
  const nq=queue().length,rd=redoToday(),rv=D.revs.find(r=>r.d===TODAY),hr=new Date().getHours(),pct=L.to?Math.round(100*(x-L.from)/(L.to-L.from)):100;
  const full=realDays().filter(z=>z.n&&z.tasks.length&&dayStat(z).k===dayStat(z).n).length,C=2*Math.PI*18,p=st.n?st.k/st.n:0;
- let h=`<div class="greet"><h2>${hr<12?'Bom dia':hr<18?'Boa tarde':'Boa noite'}, Leticia</h2><p class="muted">${esc(MOTTOS[Math.abs(dd)%MOTTOS.length])}</p></div>
+ let h=`<div class="greet"><h2>${hr<12?'Bom dia':hr<18?'Boa tarde':'Boa noite'}${(S.nome??NOME_PADRAO)?', '+esc(S.nome??NOME_PADRAO):''} <button class="chip" data-nome="1" style="min-height:30px;padding:2px 10px;vertical-align:middle" aria-label="Mudar o nome">editar</button></h2><p class="muted">${esc(MOTTOS[Math.abs(dd)%MOTTOS.length])}</p></div>
  <div class="kpis">
   <div class="kpi p"><div class="lb">${li('cal')}Prova</div><div class="v">${dd} ${dd===1?'dia':'dias'}</div><div class="s">domingo, 17/01/2027</div></div>
   <div class="kpi"><div class="lb">${li('check')}Hoje</div><div class="kring"><svg viewBox="0 0 46 46"><circle cx="23" cy="23" r="18" fill="none" stroke="var(--soft)" stroke-width="6"/><circle cx="23" cy="23" r="18" fill="none" stroke="var(--p)" stroke-width="6" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-p)}"/></svg><div><div class="v">${d.folga?'—':st.k+'/'+st.n}</div><div class="s">${d.folga?'folga':st.k===st.n&&st.n?'dia concluído':'tarefas feitas'}</div></div></div></div>
@@ -389,6 +404,11 @@ function vProg(){const rd=realDays(),tasks=rd.flatMap(d=>d.tasks),done=tasks.fil
  <div class="box"><div class="big">${learned}</div><div>flashcards já estudados</div></div></div><h2>Questões autorais por matéria</h2>`;
  for(const m of D.materias){const ids=D.qs.filter(q=>q.k===m.k).map(q=>q.id),s=qStat(ids);
   h+=`<div class="row"><span>${esc(m.nome)}</span><div class="bar"><i style="width:${s.a?Math.round(100*s.ok/s.n):0}%"></i></div><b>${s.ok}/${s.n}</b></div>`}
+ h+=`<h2>Backup do progresso</h2><div class="panel"><p class="small muted" style="margin-top:0">Status: <b>${esc($('#save').textContent)}</b>. Para levar o progresso para outro aparelho ou navegador, ou guardar uma cópia, copie o código abaixo e cole no outro lugar em “Restaurar”. Nada se perde: o progresso dos dois lados é somado.</p>
+ <div class="chips" style="margin-top:0"><button class="chip main" data-bk="copy">Copiar código de backup</button><button class="chip" data-bk="show">Mostrar código</button></div>
+ <textarea id="bkout" readonly hidden style="min-height:90px;margin-top:10px" aria-label="Código de backup"></textarea>
+ <p class="small" style="margin:14px 0 6px"><b>Restaurar</b>: cole aqui um código de backup.</p><textarea id="bkin" style="min-height:90px" aria-label="Colar código de backup"></textarea>
+ <div class="chips"><button class="chip main" data-bk="restore">Restaurar e somar</button></div></div>`;
  h+=`<h2>Caderno de erros (${wrong.length})</h2>`+(wrong.length?quizHTML(wrong):'<div class="empty">Nenhuma questão errada no momento.</div>');
  return h}
 
@@ -446,7 +466,14 @@ document.addEventListener('click',e=>{const t=e.target.closest('button,circle,a'
  if(t.dataset.day){pendingScroll='d-'+t.dataset.day;if(route()==='cronograma')render();else location.hash='cronograma';return}
  if(t.id==='flip'){flip=true;render();return}
  if(t.dataset.g){doGrade(+t.dataset.g);return}
- if(t.id==='shx'){closeSheet()}});
+ if(t.id==='shx'){closeSheet();return}
+ if(t.dataset.nome){openSheet('Seu nome',`<p class="muted">Aparece na saudação da tela Hoje. Deixe em branco para não mostrar nome.</p><input id="nm" value="${esc(S.nome??NOME_PADRAO)}" style="width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;font-size:16px;background:var(--card)" aria-label="Nome"><div class="chips"><button class="btn" id="nmok">Salvar</button></div>`);return}
+ if(t.id==='nmok'){S.nome=$('#nm').value.trim();touch('progress');closeSheet();return}
+ if(t.dataset.bk==='copy'||t.dataset.bk==='show'){const code='ROTA1:'+btoa(unescape(encodeURIComponent(JSON.stringify(S))));const o=$('#bkout');o.value=code;o.hidden=false;
+  if(t.dataset.bk==='copy'){navigator.clipboard?.writeText(code).then(()=>toast('Código copiado. Cole no outro aparelho em <em>Restaurar</em>'),()=>{o.select();toast('Selecionei o código: copie com Ctrl+C')})}else o.select();return}
+ if(t.dataset.bk==='restore'){try{let v=$('#bkin').value.trim();if(v.startsWith('ROTA1:'))v=decodeURIComponent(escape(atob(v.slice(6))));const B=JSON.parse(v);
+   S={done:{},real:{},ans:{},cards:{},...merge(S,B)};touch('progress','answers','cards');render();toast('Progresso restaurado e somado <em>com sucesso</em>')}
+  catch(e){toast('Código inválido. Confira se colou o código inteiro.')}return}});
 function doGrade(g){const c=sess.q[sess.i],b=level(xp()).i;grade(c,g);gain(b);if(sess.i+1>=sess.q.length&&g!==1){toast('Flashcards de hoje concluídos! <em>Memória em dia</em>');celebrate()}if(g===1)sess.q.push(c);sess.i++;sess.done++;flip=false;render()}
 document.addEventListener('change',e=>{const t=e.target;
  if(t.dataset.done){const id=t.dataset.done,b=level(xp()).i,day=D.days.find(x=>x.tasks.some(k=>k.id===id)),was=day&&dayStat(day).k===dayStat(day).n;
