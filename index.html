@@ -321,7 +321,7 @@ function vHoje(){const d=curDay();
  const st=dayStat(d),dd=diff(TODAY,D.prova),sk=streak(),x=xp(),L=level(x),ans=Object.values(S.ans),acc=ans.length?Math.round(100*ans.filter(a=>a.ok).length/ans.length):0;
  const nq=queue().length,rd=redoToday(),rv=D.revs.find(r=>r.d===TODAY),hr=new Date().getHours(),pct=L.to?Math.round(100*(x-L.from)/(L.to-L.from)):100;
  const full=realDays().filter(z=>z.n&&z.tasks.length&&dayStat(z).k===dayStat(z).n).length,C=2*Math.PI*18,p=st.n?st.k/st.n:0;
- let h=`<div class="greet"><h2>${hr<12?'Bom dia':hr<18?'Boa tarde':'Boa noite'}, Claudio</h2><p class="muted">${esc(MOTTOS[Math.abs(dd)%MOTTOS.length])}</p></div>
+ let h=`<div class="greet"><h2>${hr<12?'Bom dia':hr<18?'Boa tarde':'Boa noite'}, Leticia</h2><p class="muted">${esc(MOTTOS[Math.abs(dd)%MOTTOS.length])}</p></div>
  <div class="kpis">
   <div class="kpi p"><div class="lb">${li('cal')}Prova</div><div class="v">${dd} ${dd===1?'dia':'dias'}</div><div class="s">domingo, 17/01/2027</div></div>
   <div class="kpi"><div class="lb">${li('check')}Hoje</div><div class="kring"><svg viewBox="0 0 46 46"><circle cx="23" cy="23" r="18" fill="none" stroke="var(--soft)" stroke-width="6"/><circle cx="23" cy="23" r="18" fill="none" stroke="var(--p)" stroke-width="6" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-p)}"/></svg><div><div class="v">${d.folga?'—':st.k+'/'+st.n}</div><div class="s">${d.folga?'folga':st.k===st.n&&st.n?'dia concluído':'tarefas feitas'}</div></div></div></div>
